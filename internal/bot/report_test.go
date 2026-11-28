@@ -171,3 +171,43 @@ func TestBuildBundle(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildBundleWithFilter(t *testing.T) {
+	j := &job.Job{ID: "9-9", Total: 3, Source: "nf.zip"}
+	j.Started = time.Now()
+	j.AddFiltered(job.Hit{
+		Provider: "netflix",
+		Email:    "std@example.com",
+		Cookie:   "NetflixId=NONPREMIUM",
+		Meta:     map[string]string{"Plan": "Standard"},
+	}, "live on Standard, not Premium")
+
+	hits := []job.Hit{{
+		Provider: "netflix",
+		Email:    "prem@example.com",
+		Cookie:   "NetflixId=PREMIUM",
+		Meta:     map[string]string{"Plan": "Premium", "Country": "US"},
+	}}
+
+	b := buildBundle(hits, nil, nil, nil, nil, "", j)
+
+	for _, want := range []string{"## HITS", "## LIVE — NOT COUNTED", "not Premium", "prem@example.com", "std@example.com"} {
+		if !strings.Contains(b.report, want) {
+			t.Errorf("report missing %q", want)
+		}
+	}
+
+	if strings.Contains(b.cookies, "NONPREMIUM") {
+		t.Error("filtered cookie leaked into cookies.txt")
+	}
+	if !strings.Contains(b.cookies, "PREMIUM") {
+		t.Error("premium cookie missing from cookies.txt")
+	}
+
+	if !strings.Contains(b.accounts, "hit") {
+		t.Errorf("accounts.csv missing hit column:\n%s", b.accounts)
+	}
+	if !strings.Contains(b.accounts, "no") {
+		t.Errorf("accounts.csv should mark the filtered row:\n%s", b.accounts)
+	}
+}

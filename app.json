@@ -37,6 +37,11 @@
       "value": "true",
       "required": false
     },
+    "NF_REQUIRE_PREMIUM": {
+      "description": "Only Premium Netflix accounts count as hits. Live accounts on other plans are still reported separately.",
+      "value": "true",
+      "required": false
+    },
     "CHECK_CONCURRENCY": {
       "description": "Concurrent checks per worker",
       "value": "20",

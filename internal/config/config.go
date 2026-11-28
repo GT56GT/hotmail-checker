@@ -26,6 +26,7 @@ type Config struct {
 	MaxProxiesPerUser  int
 	Providers          []string
 	NFLoginLinks       bool
+	NFRequirePremium   bool
 	Cooldown           time.Duration
 	ProxyRefresh       time.Duration
 	LogLevel           string
@@ -48,6 +49,7 @@ func Load() (*Config, error) {
 		MaxProxiesPerUser:  envInt("MAX_PROXIES_PER_USER", 500),
 		Providers:          envList("PROVIDERS", []string{"microsoft", "netflix", "instagram"}),
 		NFLoginLinks:       envBool("NF_LOGIN_LINKS", true),
+		NFRequirePremium:   envBool("NF_REQUIRE_PREMIUM", true),
 		Cooldown:           time.Duration(envInt("JOB_COOLDOWN_SECONDS", 10)) * time.Second,
 		ProxyRefresh:       time.Duration(envInt("PROXY_REFRESH_MINUTES", 10)) * time.Minute,
 		LogLevel:           envStr("LOG_LEVEL", "info"),

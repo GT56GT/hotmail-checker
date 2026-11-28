@@ -88,6 +88,40 @@ One line can stack several accounts — dumps often concatenate. `splitStacked` 
 
 Formats accepted: raw header, JSON (flat or array-of-objects, filtered to netflix domains), Netscape.
 
+### 2.5 Premium-only hits
+
+A live Netflix account is not automatically a sellable hit. `NF_REQUIRE_PREMIUM` (default `true`) filters by plan, and the bot implements it through `provider.Filter` — an optional interface a checker can satisfy:
+
+```go
+type Filter interface {
+	Accept(res Result) (accept bool, reason string)
+}
+```
+
+The filter is applied inside `checkOne`, not in the report, so a rejected account never reaches `cookies.txt` or the hit count. It is still recorded, in `## LIVE — NOT COUNTED` with its reason, because dropping a working session silently would be worse than showing it.
+
+Detection uses three independent signals in priority order:
+
+| Signal | Premium | Why |
+|---|---|---|
+| `maxStreams` / `Screens` | `4` | numeric, locale-independent |
+| `videoQuality` / `Quality` | `4K`, `UHD`, `Ultra`, `HDR` | technical label, not translated |
+| `localizedPlanName` / `Plan` | contains `Premium` | last resort — this one *is* localised |
+
+The plan name is checked last precisely because `localizedPlanName` comes back in the account's own language — `プレミアム`, `Премиум`, `Prémium`. Stream count and quality are not translated, so they carry the decision and the name is a bonus match for English accounts.
+
+Progress and summary reflect the split:
+
+```
+live 12 (4 premium) · dead 340 · challenge 0 · error 3
+```
+
+```
+✅ hits 4
+➖ live, not counted 8
+❌ dead 340
+```
+
 ---
 
 ## 3. Instagram

@@ -32,13 +32,16 @@ type Hit struct {
 // Counts is an immutable snapshot of a job's progress.
 type Counts struct {
 	Live       int
+	Filtered   int
 	Dead       int
 	Challenged int
 	Errors     int
 }
 
 // Done reports how many accounts have been processed.
-func (c Counts) Done() int { return c.Live + c.Dead + c.Challenged + c.Errors }
+func (c Counts) Done() int {
+	return c.Live + c.Filtered + c.Dead + c.Challenged + c.Errors
+}
 
 // Job is a single user's batch run.
 type Job struct {
@@ -53,16 +56,24 @@ type Job struct {
 	dead       atomic.Int32
 	challenged atomic.Int32
 	errors     atomic.Int32
+	filtered   atomic.Int32
 
 	cancel context.CancelFunc
 	done   chan struct{}
 	once   sync.Once
 
-	mu       sync.Mutex
-	hits     []Hit
-	deadList []string
-	chalList []string
-	errs     []string
+	mu           sync.Mutex
+	hits         []Hit
+	filteredHits []FilteredHit
+	deadList     []string
+	chalList     []string
+	errs         []string
+}
+
+// FilteredHit is a live account that a provider's filter rejected.
+type FilteredHit struct {
+	Hit    Hit
+	Reason string
 }
 
 // AddHit records a live account.
@@ -71,6 +82,21 @@ func (j *Job) AddHit(h Hit) {
 	j.hits = append(j.hits, h)
 	j.mu.Unlock()
 	j.live.Add(1)
+}
+
+// AddFiltered records a live account that the provider's filter rejected.
+func (j *Job) AddFiltered(h Hit, reason string) {
+	j.mu.Lock()
+	j.filteredHits = append(j.filteredHits, FilteredHit{Hit: h, Reason: reason})
+	j.mu.Unlock()
+	j.filtered.Add(1)
+}
+
+// FilteredHits returns live accounts that did not meet the provider's criteria.
+func (j *Job) FilteredHits() []FilteredHit {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return append([]FilteredHit(nil), j.filteredHits...)
 }
 
 // AddDead records an expired cookie. Only a short label is retained so a large
@@ -102,6 +128,7 @@ func (j *Job) AddErr(reason string) {
 func (j *Job) Counts() Counts {
 	return Counts{
 		Live:       int(j.live.Load()),
+		Filtered:   int(j.filtered.Load()),
 		Dead:       int(j.dead.Load()),
 		Challenged: int(j.challenged.Load()),
 		Errors:     int(j.errors.Load()),

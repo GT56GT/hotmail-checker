@@ -90,6 +90,18 @@ Required cookies: `NetflixId` · `SecureNetflixId`
 
 Validation hits `/YourAccount`, not `/browse` — browse redirects to locale roots when profile state is odd and reads as dead when the session is fine. Data comes from `/account` via `window.netflix.reactContext`, with regex fallbacks for the newer Apollo markup.
 
+**Only Premium counts as a hit.** `NF_REQUIRE_PREMIUM` defaults to `true`. Live accounts on other plans are still reported — in a separate `## LIVE — NOT COUNTED` section with their plan name — but they never enter `cookies.txt` or the hit count.
+
+Premium is detected from three independent signals, so a localised plan name cannot cause a false negative:
+
+| Signal | Premium |
+|---|---|
+| `Screens` | `4` |
+| `Quality` | contains `4K` / `UHD` / `Ultra` / `HDR` |
+| `Plan` | contains `Premium` plus common localisations |
+
+Set `NF_REQUIRE_PREMIUM=false` to count every live account.
+
 Reported per account:
 
 ```

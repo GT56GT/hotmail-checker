@@ -25,6 +25,7 @@ type bundle struct {
 // searches is keyed by index in hits.
 func buildBundle(hits []job.Hit, dead, challenged, errs []string, searches map[int]searchOutcome, term string, j *job.Job) bundle {
 	var b bundle
+	filtered := j.FilteredHits()
 
 	var sb strings.Builder
 
@@ -34,7 +35,8 @@ func buildBundle(hits []job.Hit, dead, challenged, errs []string, searches map[i
 	fmt.Fprintf(&sb, "# finished  %s\n", time.Now().UTC().Format(time.RFC3339))
 	fmt.Fprintf(&sb, "# duration  %s\n", j.Elapsed().Round(time.Second))
 	fmt.Fprintf(&sb, "# checked   %d\n", j.Total)
-	fmt.Fprintf(&sb, "# live      %d\n", len(hits))
+	fmt.Fprintf(&sb, "# hits      %d\n", len(hits))
+	fmt.Fprintf(&sb, "# live      %d\n", len(hits)+len(filtered))
 	fmt.Fprintf(&sb, "# dead      %d\n", len(dead))
 	fmt.Fprintf(&sb, "# challenge %d\n", len(challenged))
 	fmt.Fprintf(&sb, "# error     %d\n", len(errs))
@@ -42,49 +44,25 @@ func buildBundle(hits []job.Hit, dead, challenged, errs []string, searches map[i
 		fmt.Fprintf(&sb, "# search    %q\n", term)
 	}
 
-	// --- LIVE, per account ------------------------------------------------
-	sb.WriteString("\n## LIVE\n")
+	// --- HITS -------------------------------------------------------------
+	sb.WriteString("\n## HITS\n")
 	if len(hits) == 0 {
 		sb.WriteString("\nnone\n")
 	}
 
 	for i, h := range hits {
-		fmt.Fprintf(&sb, "\n### %d. %s\n", i+1, orUnknown(firstNonEmpty(h.Email, h.Name)))
-		fmt.Fprintf(&sb, "service : %s\n", displayName(h.Provider))
-		sb.WriteString("status  : live\n")
-
-		for _, k := range sortedKeys(h.Meta) {
-			if strings.TrimSpace(h.Meta[k]) == "" {
-				continue
-			}
-			fmt.Fprintf(&sb, "%s : %s\n", padKey(k), h.Meta[k])
+		var s *searchOutcome
+		if v, ok := searches[i]; ok {
+			s = &v
 		}
+		writeAccount(&sb, i+1, h, "live", "", s, term)
+	}
 
-		fmt.Fprintf(&sb, "proxy   : %s\n", orDash(h.Proxy))
-
-		if s, ok := searches[i]; ok {
-			switch {
-			case len(s.Items) > 0:
-				fmt.Fprintf(&sb, "search  : %d match(es) for %q via %s\n", len(s.Items), term, s.Method)
-			case s.Reason != "":
-				fmt.Fprintf(&sb, "search  : %s\n", s.Reason)
-			default:
-				fmt.Fprintf(&sb, "search  : no matches for %q\n", term)
-			}
-
-			for _, m := range s.Items {
-				date := "unknown date"
-				if !m.Date.IsZero() {
-					date = m.Date.Format("2006-01-02 15:04")
-				}
-				fmt.Fprintf(&sb, "\n  %s | %s | %s\n", date, orDash(m.From), orDash(m.Subject))
-				if m.Preview != "" {
-					fmt.Fprintf(&sb, "      %s\n", m.Preview)
-				}
-				if m.Link != "" {
-					fmt.Fprintf(&sb, "      %s\n", m.Link)
-				}
-			}
+	// --- LIVE, FILTERED OUT ----------------------------------------------
+	if len(filtered) > 0 {
+		sb.WriteString("\n## LIVE — NOT COUNTED\n")
+		for i, f := range filtered {
+			writeAccount(&sb, i+1, f.Hit, "live", f.Reason, nil, term)
 		}
 	}
 
@@ -133,7 +111,7 @@ func buildBundle(hits []job.Hit, dead, challenged, errs []string, searches map[i
 	// --- accounts.csv -----------------------------------------------------
 	var acct strings.Builder
 	aw := csv.NewWriter(&acct)
-	_ = aw.Write([]string{"provider", "email", "name", "status", "plan", "country", "proxy", "search_matches"})
+	_ = aw.Write([]string{"provider", "email", "name", "status", "hit", "plan", "country", "proxy", "search_matches"})
 	for i, h := range hits {
 		matches := 0
 		if s, ok := searches[i]; ok {
@@ -144,10 +122,24 @@ func buildBundle(hits []job.Hit, dead, challenged, errs []string, searches map[i
 			h.Email,
 			h.Name,
 			"live",
+			"yes",
 			h.Meta["Plan"],
 			h.Meta["Country"],
 			h.Proxy,
 			strconv.Itoa(matches),
+		})
+	}
+	for _, f := range filtered {
+		_ = aw.Write([]string{
+			f.Hit.Provider,
+			f.Hit.Email,
+			f.Hit.Name,
+			"live",
+			"no",
+			f.Hit.Meta["Plan"],
+			f.Hit.Meta["Country"],
+			f.Hit.Proxy,
+			"0",
 		})
 	}
 	aw.Flush()
@@ -182,6 +174,52 @@ func buildBundle(hits []job.Hit, dead, challenged, errs []string, searches map[i
 	}
 
 	return b
+}
+
+// writeAccount renders one account block.
+func writeAccount(sb *strings.Builder, idx int, h job.Hit, status, note string, search *searchOutcome, term string) {
+	fmt.Fprintf(sb, "\n### %d. %s\n", idx, orUnknown(firstNonEmpty(h.Email, h.Name)))
+	fmt.Fprintf(sb, "service : %s\n", displayName(h.Provider))
+	fmt.Fprintf(sb, "status  : %s\n", status)
+	if note != "" {
+		fmt.Fprintf(sb, "note    : %s\n", note)
+	}
+
+	for _, k := range sortedKeys(h.Meta) {
+		if strings.TrimSpace(h.Meta[k]) == "" {
+			continue
+		}
+		fmt.Fprintf(sb, "%s : %s\n", padKey(k), h.Meta[k])
+	}
+
+	fmt.Fprintf(sb, "proxy   : %s\n", orDash(h.Proxy))
+
+	if search == nil {
+		return
+	}
+
+	switch {
+	case len(search.Items) > 0:
+		fmt.Fprintf(sb, "search  : %d match(es) for %q via %s\n", len(search.Items), term, search.Method)
+	case search.Reason != "":
+		fmt.Fprintf(sb, "search  : %s\n", search.Reason)
+	default:
+		fmt.Fprintf(sb, "search  : no matches for %q\n", term)
+	}
+
+	for _, m := range search.Items {
+		date := "unknown date"
+		if !m.Date.IsZero() {
+			date = m.Date.Format("2006-01-02 15:04")
+		}
+		fmt.Fprintf(sb, "\n  %s | %s | %s\n", date, orDash(m.From), orDash(m.Subject))
+		if m.Preview != "" {
+			fmt.Fprintf(sb, "      %s\n", m.Preview)
+		}
+		if m.Link != "" {
+			fmt.Fprintf(sb, "      %s\n", m.Link)
+		}
+	}
 }
 
 // zipBundle packages every artefact into one archive.

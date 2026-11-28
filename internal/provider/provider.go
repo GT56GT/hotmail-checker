@@ -137,6 +137,14 @@ type SearchOutcome struct {
 	Elapsed time.Duration
 }
 
+// Filter is an optional interface a Checker can implement to decide whether a
+// live result counts as a hit. Netflix uses it to keep only Premium plans.
+type Filter interface {
+	// Accept reports whether the result should be counted. When false, reason
+	// explains why and is shown in a separate report section.
+	Accept(res Result) (accept bool, reason string)
+}
+
 // Checker is one service.
 type Checker interface {
 	// Name is the internal identifier: "microsoft", "netflix".

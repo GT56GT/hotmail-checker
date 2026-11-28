@@ -96,6 +96,7 @@ func main() {
 		case "netflix":
 			nf := netflix.New(cfg.Timeout)
 			nf.LoginLinks = cfg.NFLoginLinks
+			nf.RequirePremium = cfg.NFRequirePremium
 			checkers = append(checkers, nf)
 		case "instagram":
 			checkers = append(checkers, instagram.New(cfg.Timeout))

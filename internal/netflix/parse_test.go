@@ -3,6 +3,9 @@ package netflix
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/GT56GT/hotmail-checker/internal/provider"
 )
 
 func TestDetect(t *testing.T) {
@@ -158,5 +161,50 @@ func TestAsMetaSkipsEmpty(t *testing.T) {
 	}
 	if _, ok := m["Country"]; ok {
 		t.Errorf("N/A should be omitted, got %q", m["Country"])
+	}
+}
+
+func TestIsPremium(t *testing.T) {
+	cases := []struct {
+		plan, quality, screens string
+		want                   bool
+	}{
+		{"Premium", "", "", true},
+		{"Premium 4K", "4K+HDR", "4", true},
+		{"Standard", "1080p", "2", false},
+		{"Basic", "720p", "1", false},
+		{"With ads", "1080p", "2", false},
+		{"", "", "4", true},       // stream count alone is decisive
+		{"", "4K+HDR", "2", true}, // quality alone is decisive
+		{"Standard", "Ultra HD", "2", true},
+		{"Премиум", "", "", true},
+		{"", "", "", false},
+	}
+
+	for _, c := range cases {
+		if got := isPremium(c.plan, c.quality, c.screens); got != c.want {
+			t.Errorf("isPremium(%q,%q,%q) = %v, want %v", c.plan, c.quality, c.screens, got, c.want)
+		}
+	}
+}
+
+func TestAccept(t *testing.T) {
+	c := New(10 * time.Second)
+
+	if ok, _ := c.Accept(provider.Result{Meta: map[string]string{"Plan": "Premium"}}); !ok {
+		t.Error("premium should be accepted")
+	}
+
+	ok, reason := c.Accept(provider.Result{Meta: map[string]string{"Plan": "Standard"}})
+	if ok {
+		t.Error("standard should be rejected")
+	}
+	if reason == "" {
+		t.Error("rejection should carry a reason")
+	}
+
+	c.RequirePremium = false
+	if ok, _ := c.Accept(provider.Result{Meta: map[string]string{"Plan": "Standard"}}); !ok {
+		t.Error("with the filter off everything should be accepted")
 	}
 }

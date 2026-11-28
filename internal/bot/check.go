@@ -232,7 +232,8 @@ func (b *Bot) checkOne(j *job.Job, t tagged) {
 	switch res.Verdict {
 	case provider.Live:
 		pool.Report(entry, true)
-		j.AddHit(job.Hit{
+
+		hit := job.Hit{
 			Provider: t.checker.Name(),
 			Email:    res.Email,
 			Name:     res.Name,
@@ -240,7 +241,18 @@ func (b *Bot) checkOne(j *job.Job, t tagged) {
 			Cookies:  t.cookie.Values,
 			Proxy:    res.Proxy,
 			Meta:     res.Meta,
-		})
+		}
+
+		// A provider may reject a live account (Netflix keeps Premium only).
+		// Rejected ones are reported separately, never silently dropped.
+		if f, ok := t.checker.(provider.Filter); ok {
+			if accept, reason := f.Accept(res); !accept {
+				j.AddFiltered(hit, reason)
+				return
+			}
+		}
+
+		j.AddHit(hit)
 
 	case provider.Dead:
 		pool.Report(entry, true)
@@ -368,10 +380,16 @@ func (b *Bot) progressLoop(bot *gotgbot.Bot, j *job.Job, status *gotgbot.Message
 			if term != "" {
 				suffix = fmt.Sprintf("\nsearch \"%s\" after check", term)
 			}
+
+			liveText := fmt.Sprintf("live %d", c.Live+c.Filtered)
+			if c.Filtered > 0 {
+				liveText = fmt.Sprintf("live %d (%d premium)", c.Live+c.Filtered, c.Live)
+			}
+
 			text := fmt.Sprintf(
-				"Checking…\n`%s` %d/%d\n\nlive %d · dead %d · challenge %d · error %d\nelapsed %s%s",
+				"Checking…\n`%s` %d/%d\n\n%s · dead %d · challenge %d · error %d\nelapsed %s%s",
 				bar(c.Done(), j.Total), c.Done(), j.Total,
-				c.Live, c.Dead, c.Challenged, c.Errors,
+				liveText, c.Dead, c.Challenged, c.Errors,
 				j.Elapsed().Round(time.Second), suffix,
 			)
 
@@ -387,11 +405,21 @@ func (b *Bot) progressLoop(bot *gotgbot.Bot, j *job.Job, status *gotgbot.Message
 
 func (b *Bot) deliver(bot *gotgbot.Bot, j *job.Job, status *gotgbot.Message, searches map[int]searchOutcome, term string) {
 	hits, dead, challenged, errs := j.Results()
+	filtered := j.FilteredHits()
 
-	summary := fmt.Sprintf(
-		"*Done* in %s\n\n✅ live %d\n❌ dead %d\n🔒 challenge %d\n⚠️ error %d\n\n%d checked",
-		j.Elapsed().Round(time.Second), len(hits), len(dead), len(challenged), len(errs), j.Total,
-	)
+	var summary string
+	if len(filtered) > 0 {
+		summary = fmt.Sprintf(
+			"*Done* in %s\n\n✅ hits %d\n➖ live, not counted %d\n❌ dead %d\n🔒 challenge %d\n⚠️ error %d\n\n%d checked",
+			j.Elapsed().Round(time.Second), len(hits), len(filtered),
+			len(dead), len(challenged), len(errs), j.Total,
+		)
+	} else {
+		summary = fmt.Sprintf(
+			"*Done* in %s\n\n✅ live %d\n❌ dead %d\n🔒 challenge %d\n⚠️ error %d\n\n%d checked",
+			j.Elapsed().Round(time.Second), len(hits), len(dead), len(challenged), len(errs), j.Total,
+		)
+	}
 	if term != "" {
 		summary += fmt.Sprintf("\n\n🔎 %d match(es) for \"%s\"", countMatches(searches), term)
 	}
@@ -414,6 +442,9 @@ func (b *Bot) deliver(bot *gotgbot.Bot, j *job.Job, status *gotgbot.Message, sea
 			}); err != nil {
 			slog.Warn("send cookies file failed", "err", err)
 		}
+	} else if len(filtered) > 0 {
+		_, _ = bot.SendMessage(chatID, fmt.Sprintf(
+			"No qualifying cookies — %d live account(s) did not meet the filter. See the report.", len(filtered)), nil)
 	} else {
 		_, _ = bot.SendMessage(chatID, "No working cookies in this batch.", nil)
 	}

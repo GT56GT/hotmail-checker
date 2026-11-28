@@ -33,11 +33,18 @@ const (
 type Checker struct {
 	pool       *clientPool
 	LoginLinks bool
+	// RequirePremium keeps only Premium accounts as hits. Live accounts on
+	// other plans are reported separately rather than silently dropped.
+	RequirePremium bool
 }
 
 // New builds a Checker.
 func New(timeout time.Duration) *Checker {
-	return &Checker{pool: newClientPool(timeout), LoginLinks: true}
+	return &Checker{
+		pool:           newClientPool(timeout),
+		LoginLinks:     true,
+		RequirePremium: true,
+	}
 }
 
 func (c *Checker) Name() string  { return "netflix" }
@@ -47,6 +54,51 @@ func (c *Checker) Detect(text string) bool { return Detect(text) }
 
 func (c *Checker) ParseBlock(text string) ([]*provider.Cookie, []error) {
 	return ParseCookies(text)
+}
+
+// Accept implements provider.Filter. Premium is detected from three
+// independent signals so a localised plan name cannot cause a false negative.
+func (c *Checker) Accept(res provider.Result) (bool, string) {
+	if !c.RequirePremium {
+		return true, ""
+	}
+
+	plan := res.Meta["Plan"]
+	quality := res.Meta["Quality"]
+	screens := res.Meta["Screens"]
+
+	if isPremium(plan, quality, screens) {
+		return true, ""
+	}
+
+	label := strings.TrimSpace(plan)
+	if label == "" {
+		label = "plan unknown"
+	}
+	return false, "live on " + label + ", not Premium"
+}
+
+// isPremium uses whichever signal the page actually exposed. Stream count and
+// video quality are locale-independent; the plan name is a last resort.
+func isPremium(plan, quality, screens string) bool {
+	if strings.TrimSpace(screens) == "4" {
+		return true
+	}
+
+	q := strings.ToLower(quality)
+	for _, marker := range []string{"4k", "uhd", "ultra", "hdr"} {
+		if strings.Contains(q, marker) {
+			return true
+		}
+	}
+
+	p := strings.ToLower(plan)
+	for _, marker := range []string{"premium", "prémium", "premum", "премиум", "プレミアム", "프리미엄"} {
+		if strings.Contains(p, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 // Check validates one Netflix cookie set.
